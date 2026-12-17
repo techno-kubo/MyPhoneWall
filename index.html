@@ -39,8 +39,7 @@
 
   /* ---- bottom UI ---- */
   #ui { position: fixed; left: 0; right: 0; bottom: 0;
-      padding: 28px 0 calc(var(--safe-b) + 14px);
-      background: linear-gradient(to top, rgba(0,0,0,.7), rgba(0,0,0,0)); }
+      padding: 0 0 calc(var(--safe-b) + 14px); }   /* 背景なし：プレビューを全画面で表示 */
   .filters { display: flex; gap: 8px; overflow-x: auto; padding: 4px 16px 12px;
       scrollbar-width: none; -webkit-overflow-scrolling: touch; touch-action: pan-x; }
   .filters::-webkit-scrollbar { display: none; }
@@ -54,7 +53,30 @@
       background: rgba(0,0,0,.5); color: #fff; font-size: 12px; font-weight: 700; transition: all .15s; }
   .zoomrow button.on { width: 48px; height: 48px; color: var(--accent); background: rgba(0,0,0,.75); font-size: 13px; }
 
-  .shutter-row { display: flex; justify-content: center; align-items: center; height: 92px; }
+  .shutter-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 92px; }
+  #importBtn { justify-self: center; width: 46px; height: 46px; border-radius: 12px;
+      border: 1.5px solid rgba(255,255,255,.7); background: rgba(0,0,0,.4);
+      display: flex; align-items: center; justify-content: center; }
+
+  /* ---- 3×3 グリッド ---- */
+  #guides { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+  #guides i { position: absolute; background: rgba(255,255,255,.3); }
+  #guides i.v { top: 0; bottom: 0; width: .5px; }
+  #guides i.h { left: 0; right: 0; height: .5px; }
+  #gridBtn { position: fixed; left: 14px; top: calc(var(--safe-t) + 8px); width: 38px; height: 38px;
+      border-radius: 50%; border: none; background: rgba(0,0,0,.45);
+      display: flex; align-items: center; justify-content: center; color: #fff; }
+  #gridBtn.on { color: var(--accent); }
+
+  /* ---- 水平器 ---- */
+  #level { position: fixed; left: 50%; top: 50%; width: 200px; height: 2px; margin: -1px 0 0 -100px;
+      pointer-events: none; display: none; }
+  #level span { position: absolute; top: 0; height: 1.5px; background: rgba(255,255,255,.75); border-radius: 1px; }
+  #level .tick { width: 22px; }
+  #level .tick.l { left: 0; }
+  #level .tick.r { right: 0; }
+  #level .bar { left: 40px; right: 40px; }
+  #level.ok span { background: var(--accent); }
   #shutter { width: 76px; height: 76px; border-radius: 50%; border: 5px solid #fff;
       background: #fff; box-shadow: inset 0 0 0 4px #000; }
   #shutter:active { transform: scale(.93); }
@@ -101,7 +123,19 @@
 </head>
 <body>
 <video id="video" playsinline muted autoplay></video>
-<div id="stage"><canvas id="view"></canvas></div>
+<div id="stage"><canvas id="view"></canvas>
+  <div id="guides" class="hidden">
+    <i class="v" style="left:33.333%"></i><i class="v" style="left:66.667%"></i>
+    <i class="h" style="top:33.333%"></i><i class="h" style="top:66.667%"></i>
+  </div>
+</div>
+<div id="level"><span class="tick l"></span><span class="bar"></span><span class="tick r"></span></div>
+<button id="gridBtn" aria-label="グリッド">
+  <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+    <rect x="2" y="2" width="16" height="16" rx="2"/><path d="M7.33 2v16M12.67 2v16M2 7.33h16M2 12.67h16"/>
+  </svg>
+</button>
+<input type="file" id="fileInput" accept="image/*" hidden>
 <div id="flash"></div>
 <div id="topLabel">1×</div>
 
@@ -109,7 +143,16 @@
   <div class="filters" id="filters"></div>
   <div id="camControls">
     <div class="zoomrow" id="zoomRow"></div>
-    <div class="shutter-row"><button id="shutter" aria-label="撮影"></button></div>
+    <div class="shutter-row">
+      <button id="importBtn" aria-label="写真を読み込む">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6">
+          <rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/>
+          <path d="M3.5 18l5.5-5.5 4 4 3-3 4.5 4.5"/>
+        </svg>
+      </button>
+      <button id="shutter" aria-label="撮影"></button>
+      <span></span>
+    </div>
   </div>
   <div id="editControls" class="hidden">
     <div class="edit-row">
@@ -384,6 +427,9 @@ function layout() {
   view.height = Math.round(cssH * pr);
   state.viewCssW = cssW;
   state.viewCssH = cssH;
+  const g = $('guides');
+  g.style.width = cssW + 'px';
+  g.style.height = cssH + 'px';
   requestDraw();
 }
 addEventListener('resize', layout);
@@ -689,6 +735,7 @@ function enterEdit() {
   $('editControls').classList.remove('hidden');
   $('topLabel').textContent = 'ピンチ・ドラッグで位置を調整';
   renderer.upload(snap);
+  renderLevel();
   exp.blob = null; exp.key = null;
   resetSaveButton();
   requestDraw();
@@ -703,9 +750,109 @@ function enterCamera() {
   $('editControls').classList.add('hidden');
   $('camControls').classList.remove('hidden');
   updateZoomUI();
+  renderLevel();
   startCamera();
 }
 $('retake').onclick = enterCamera;
+
+/* =========================================================
+ * ③ 写真ライブラリから読み込み（純正カメラのポートレート写真などを壁紙に加工）
+ * ========================================================= */
+$('importBtn').onclick = () => $('fileInput').click();
+$('fileInput').onchange = async e => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    let w = img.naturalWidth, h = img.naturalHeight;
+    // iOS のキャンバス上限（約1670万画素）と WebGL のテクスチャ上限に収める
+    const s = Math.min(1, 4096 / Math.max(w, h), Math.sqrt(16000000 / (w * h)));
+    w = Math.round(w * s); h = Math.round(h * s);
+    snap.width = w; snap.height = h;
+    snap.getContext('2d').drawImage(img, 0, 0, w, h);
+    edit.scale = 1; edit.cx = 0.5; edit.cy = 0.5; edit.snapId++;
+    stopCamera();
+    enterEdit();
+  } catch (err) {
+    toast('画像を読み込めませんでした');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+};
+
+/* =========================================================
+ * ② 3×3 グリッドと水平器（オン／オフは保存される）
+ * ========================================================= */
+let gridOn = false;
+try { gridOn = localStorage.getItem('mpw_grid') === '1'; } catch (_) {}
+const motion = { granted: false, denied: false, asking: false, listening: false,
+  angle: 0, valid: false, raf: 0 };
+
+function applyGrid() {
+  $('guides').classList.toggle('hidden', !gridOn);
+  $('gridBtn').classList.toggle('on', gridOn);
+  renderLevel();
+}
+$('gridBtn').onclick = () => {
+  gridOn = !gridOn;
+  try { localStorage.setItem('mpw_grid', gridOn ? '1' : '0'); } catch (_) {}
+  applyGrid();
+  if (gridOn) ensureMotion();
+};
+// グリッドがオンのまま起動した場合は、最初のタップでモーションの許可を求める（iOS はタップ操作が必須）
+document.addEventListener('click', () => {
+  if (gridOn && !motion.granted && !motion.denied) ensureMotion();
+}, true);
+
+async function ensureMotion() {
+  if (motion.granted || motion.asking || motion.denied) return;
+  if (typeof DeviceMotionEvent === 'undefined') return;
+  if (typeof DeviceMotionEvent.requestPermission === 'function') {
+    motion.asking = true;
+    try {
+      const r = await DeviceMotionEvent.requestPermission();
+      motion.granted = r === 'granted';
+      if (!motion.granted) {
+        motion.denied = true;
+        toast('水平器を使うには「モーションと画面の向き」へのアクセスを許可してください', 3500);
+      }
+    } catch (_) { /* タップ以外から呼ばれた場合は次のタップで再試行 */ }
+    motion.asking = false;
+  } else {
+    motion.granted = true;
+  }
+  if (motion.granted && !motion.listening) {
+    addEventListener('devicemotion', onMotion);
+    motion.listening = true;
+  }
+}
+
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x == null || a.y == null) return;
+  let x = a.x, y = a.y;
+  if (y < 0) { x = -x; y = -y; }            // 端末ごとの符号の違いを吸収（縦持ち前提）
+  motion.valid = Math.hypot(x, y) > 4;       // 端末を寝かせている時は表示しない
+  const deg = Math.atan2(-x, y) * 180 / Math.PI;
+  motion.angle = motion.angle * 0.75 + deg * 0.25;   // 揺れを抑える
+  if (!motion.raf) motion.raf = requestAnimationFrame(renderLevel);
+}
+
+function renderLevel() {
+  motion.raf = 0;
+  const el = $('level');
+  const show = gridOn && motion.granted && motion.valid && state.screen === 'camera';
+  el.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  const ok = Math.abs(motion.angle) < 1;
+  el.classList.toggle('ok', ok);
+  el.querySelector('.bar').style.transform = `rotate(${ok ? 0 : -motion.angle}deg)`;
+}
+applyGrid();
 
 /* =========================================================
  * 保存（壁紙サイズで書き出し → 共有シートの「画像を保存」で写真アプリへ）
@@ -812,6 +959,8 @@ function toggleDiag() {
     `version: ${APP_VERSION}`,
     `standalone: ${!!navigator.standalone}`,
     `screen: ${SCR_W}x${SCR_H} @${DPR}  → 出力 ${OUT_W}x${OUT_H}`,
+    `viewport: ${innerWidth}x${innerHeight}  canvas(css): ${Math.round(state.viewCssW)}x${Math.round(state.viewCssH)}`,
+    `level: granted=${motion.granted} angle=${motion.angle.toFixed(1)}`,
     `lens: ${cam.lens}  zoom: ${cam.zoom.toFixed(2)}`,
     `stream: ${video.videoWidth}x${video.videoHeight}  fps: ${s.frameRate || '-'}`,
     `capabilities.width: ${JSON.stringify(c.width || '-')}`,
